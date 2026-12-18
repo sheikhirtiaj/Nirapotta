@@ -1,0 +1,10 @@
+node_modules
+.next
+.data
+.git
+.env
+.env.local
+.env.production
+.env.production.local
+*.log
+coverage

@@ -1,146 +1,102 @@
-# Nirapotta — Zero-GPS Night-Shift Transit Safety
+# Nirapotta — Worker Safety Network
 
-Nirapotta is an AppQuest 2.0 prototype for women working late shifts in Bangladesh. It is designed for workers who may have a basic feature phone and may not have mobile data or GPS access during their commute.
+**AppQuest 2.0 | Bangladesh | Responsive web application**
 
-The prototype demonstrates a timed transit check-in, a Safe/Duress PIN flow, overdue escalation, an employer duty-of-care dashboard, and Applink service workflows.
+Nirapotta is a hybrid GPS + zero-GPS worker-safety concept for Bangladesh's RMG workforce and other shift workers. It combines shift-end prompts, SMS-first journey activation, pickup/checkpoint verification, Safe PIN, Silent Duress PIN, SOS, missed-check-in escalation, supervisor operations and privacy-preserving community route intelligence.
 
-> **Important demo disclosure:** the included local Applink mock server simulates API responses. It does not deliver real SMS/USSD messages and does not deduct real money. The SP account and application must be approved and production credentials issued before live integration.
+## What this project is
 
-## AppQuest classification
+- A responsive, multi-page Next.js web application for employer/supervisor operations.
+- A persistent left navigation on desktop and horizontally scrollable navigation on mobile.
+- Separate workspaces for overview, workers, worker experience preview, journeys, alerts, community safety, employers, map, reports, AppLink integration and settings.
+- The current authentication remains a single shared operator password gate. Separate worker/supervisor/admin accounts and true role-based authorization are not yet implemented.
+- Worker access is designed around SMS-first feature-phone interactions; optional GPS is available only after browser permission.
+- The worker experience page is an operator-controlled feature-phone/SMS simulator; it is not a separate worker login or native mobile app.
+- This repository does not include a native Android/iOS app.
+- The default configuration is a **mock demonstration**. It does not send real Banglalink SMS or collect real charges.
 
-- **Theme 2:** Human Potential, Health & Society
-- **Category 06:** Accessibility, Assistive Tech & Inclusion
-- **Target users:** RMG workers, hospital nurses and other women working late shifts
+## Application routes
 
-## What is implemented in this prototype
-
-### Worker experience
-
-- USSD callback route for `*213*99#` and a feature-phone screen simulator.
-- Start a 30-minute Transit Seal for a selected commute corridor.
-- Send a guardian notification through the SMS client when a Transit Seal starts.
-- Four-digit arrival PIN verification.
-- Safe PIN: records a safe arrival and requests a guardian SMS.
-- Silent Duress PIN: returns the same calm confirmation message as the Safe PIN while recording a critical event and requesting alerts to the guardian and supervisor.
-- Dead-Man's Switch: overdue active trips are escalated by the timer sweep.
-- A 5 BDT / 24-hour Late-Night Escort Pass charging flow.
-- OTP + Subscription API workflow for activating or cancelling the Safety Plan.
-
-### Employer experience
-
-- Duty-of-care transit table with active, safe and escalated states.
-- KPI cards for active seals, escalations, safe arrivals and demo revenue.
-- Safety event timeline.
-- CaaS transaction ledger.
-- Outbound Applink mock request trace, including endpoint and response code.
-- Reset button to restore seeded demo data for a repeatable presentation.
-
-### Applink integration modules
-
-The server-side client is in `src/lib/applink/` and uses environment variables for service endpoints. The callback handlers are in `src/lib/applink/callbacks-nextjs.ts` and are exposed at:
-
-| Service | Callback / outbound route |
+| Route | Purpose |
 |---|---|
-| SMS inbound (MO) | `/api/applink/sms/receive` |
-| SMS delivery report | `/api/applink/sms/report` |
-| USSD inbound | `/api/applink/ussd/receive` |
-| Subscription notification | `/api/applink/subscription/notify` |
-| CaaS charging notification | `/api/applink/caas/charging-notification` |
-| Dashboard actions | `/api/dashboard` |
+| `/dashboard` | Safety overview, KPIs and priority cases |
+| `/workers` | Worker directory and registration |
+| `/worker` | Operator-controlled worker channel simulator |
+| `/journeys` | Journey simulator, pickup and checkpoint operations |
+| `/alerts` | Supervisor escalation desk |
+| `/community` | Route-safety reporting and aggregated risk matrix |
+| `/employers` | Employer Duty-of-Care subscription workflow |
+| `/map` | Consent-based GPS map |
+| `/reports` | Safety event timeline and transaction history |
+| `/integrations` | AppLink mode, request trace and callback paths |
+| `/settings` | Privacy, configuration and operating boundaries |
 
-Outbound services configured in `.env.example`:
+## Key features in the current MVP
 
-- SMS send
-- USSD send
-- Subscription register / unregister
-- Subscription base query
-- OTP request / verify
-- CaaS OTP generation / verification
+- Worker profiles, shift windows and trusted contacts.
+- Consent-gated shift-end safety prompt.
+- 30-minute transit journey with pickup and mid-route checkpoint.
+- Safe PIN and silent Duress PIN.
+- SOS and Dead-Man's Switch escalation cases.
+- Supervisor acknowledgement and resolution notes.
+- Optional GPS sharing with a live map.
+- Community route-risk aggregation with small-cell suppression (`<3`).
+- AppLink client wrappers and callbacks for SMS, Subscription, OTP, USSD and CaaS flows.
 
-## Local setup — Windows PowerShell
+## Quick start — Windows PowerShell
 
-Use Node.js 22 or later.
+Requirements: Node.js 22 LTS.
 
-1. Extract the project ZIP.
-2. Open PowerShell in the `Nirapotta` project folder.
-3. Install dependencies:
+```powershell
+npm ci
+Copy-Item .env.example .env.local
+```
 
-   ```powershell
-   npm ci
-   ```
+Terminal 1:
 
-4. Create the local environment file:
+```powershell
+npm run mock:applink
+```
 
-   ```powershell
-   Copy-Item .env.example .env.local
-   ```
+Terminal 2:
 
-5. Open **Terminal 1** and start the mock Applink server. If your original Applink-as-a-skill mock server is already running on port 8089, stop it first or keep using that existing server instead; do not start two servers on the same port.
+```powershell
+npm run dev -- -p 3001
+```
 
-   ```powershell
-   npm run mock:applink
-   ```
+Open `http://localhost:3001/dashboard`. The local-only demo password is stored in `.env.local` as `NIRAPOTTA_DASHBOARD_PASSWORD`. The mock OTP is `123456`; sample PINs are shown in the demo PIN reference panel.
 
-   Keep this terminal running. It listens only on `127.0.0.1:8089`.
+## Deploy the competition demo
 
-6. Open **Terminal 2** in the same project folder and start Next.js:
+This build uses a persistent encrypted file store and must run as a single Node process on a host with persistent storage. **Do not deploy this file-backed version to Vercel/serverless ephemeral storage.** Use the included Docker Compose package on a VPS with a persistent Docker volume and Caddy HTTPS proxy.
 
-   ```powershell
-   npm run dev
-   ```
+See [`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md) for setup, environment variables, callback URLs and the transition checklist for live AppLink credentials.
 
-7. Open [http://localhost:3000](http://localhost:3000).
+```bash
+cp .env.production.example .env.production
+# Edit .env.production: domain + unique secrets; keep APPLINK_MODE=mock for demo
 
-For macOS/Linux, use `cp .env.example .env.local` in step 4. The remaining commands are the same.
+docker compose up -d --build
+```
 
-## Recommended mentor-demo sequence
+## AppLink portal configuration captured
 
-1. Click **Ping Applink API**. The dashboard should show a successful subscriber-base query.
-2. Click **Dial *213*99#**. The USSD callback is accepted and the outbound `/ussd/send` call appears in the API trace.
-3. Select Fatema Akter and click **Start seal**. The transit table should show an active trip and the mock API trace should show `/sms/send`.
-4. Open **local test PIN reference**. Enter Fatema's Duress PIN `9999`. The feature-phone confirmation is deliberately calm; the event timeline should show a critical silent-duress event.
-5. Click **Reset demo data** if you want to repeat the PIN demonstration. Then start a seal and enter the Safe PIN `1234` to show a safe arrival.
-6. Click **Trigger Dead-Man's Switch**. The trip should become overdue-escalated and the SMS mock should record an alert request.
-7. Enter the mock OTP `123456` and click **Buy 5 BDT Escort Pass**. The local CaaS flow should show OTP generation (`P1003`), OTP verification (`S1000`) and a charged row in the demo ledger. No money is deducted.
-8. Toggle the Safety Plan to show the OTP and Subscription calls.
+Application ID `APP_019328` (portal display name `Nirapod`), SMS shortcode `21213`, keyword `nirapod`, SMS MO/MT enabled, Subscription Notification enabled, OTP-based subscription requests enabled, Subscription charging configured as BDT 1/day to the subscriber, free trial disabled, and revenue-share field showing 40%. These are portal settings only; live API credentials, outbound endpoints, commercial settlement and successful end-to-end transactions still require AppLink confirmation.
 
-Other seeded test PINs:
+## Safety, privacy and deployment limitations
 
-| Worker | Safe PIN | Silent Duress PIN |
-|---|---:|---:|
-| Fatema Akter | `1234` | `9999` |
-| Nusrat Jahan | `2580` | `0000` |
-| Sadia Islam | `4321` | `8888` |
+- Use synthetic data in the public competition demo.
+- Never expose demo PINs or demo credentials to real workers.
+- Keep `APPLINK_MODE=mock` until AppLink confirms approval and supplies production credentials/endpoints.
+- The shared operator password is not individual role-based authentication.
+- The encrypted file store is single-host only; one replica is required.
+- SOS creates and tracks an escalation; it does not itself dispatch emergency services.
+- Do not enable real charging until the commercial terms and settlement callback are confirmed.
 
-These are demonstration credentials only. Do not reuse them for real workers.
+## Competition submission
 
-## Mock server inspection
+The AppQuest booklet requires an English eight-core-page proposal PDF, jury-accessible GitHub repository, a demo video of up to two minutes showing AppLink integration working, and the portal submission form. A deployed URL is optional but encouraged. The eighth proposal page is the **Blank Page Challenge**, which should communicate the team's distinctive edge. See the prepared proposal document delivered alongside this source package.
 
-- Health: `http://127.0.0.1:8089/__health`
-- Full redacted request report: `http://127.0.0.1:8089/__report`
-- Clear the mock request report: `POST http://127.0.0.1:8089/__reset`
+## Disclosure
 
-The mock server removes the Applink `password` field before storing request details.
-
-## Production work still required
-
-This is a hackathon prototype, not a production safety service. Before real users or live charges are enabled:
-
-1. Obtain manual SP account activation and application approval from Applink.
-2. Confirm USSD keyword/shortcode assignment and obtain the production endpoint details and credentials.
-3. Set `APPLINK_MODE=live` and replace all localhost endpoints with the exact provisioned HTTPS endpoints.
-4. Deploy the callback routes over HTTPS and configure the official Applink source IP allowlist in `APPLINK_SOURCE_IPS`.
-5. Add authenticated employer access and role-based authorization to the dashboard and action API.
-6. Replace the in-memory store with a durable database and a reliable background job/queue mechanism.
-7. Hash PINs at rest, add rate limits and lockout rules, and complete a threat-model and privacy review.
-8. Make OTP entry a real subscriber flow; never use the demo OTP in production.
-9. Treat the CaaS charging notification as the authoritative settlement event. Do not activate a paid pass merely because OTP generation succeeded.
-10. Add consent records, data-retention controls, monitoring, backups and incident procedures.
-
-Webhook source checking is permissive in local development only. In production, callbacks are rejected until `APPLINK_SOURCE_IPS` is configured with the official source ranges.
-
-## AppQuest submission reminders
-
-The AppQuest 2.0 Delegate Booklet asks for an eight-core-page English proposal PDF, an accessible GitHub repository, a demo video up to two minutes in English showing the Applink integration, and the portal submission by **30 November 2026, 11:59 PM BST**. A deployed URL is optional but encouraged. Keep the same project through the finalist enhancement sprint.
-
-The booklet also requires teams to declare code, ideas or assets created before the hackathon and disclose the use of AI tools and open-source libraries. Review their licences and include the appropriate disclosures in the proposal.
+The codebase includes a local mock AppLink server, third-party open-source packages (Next.js, React, Tailwind CSS, ESLint and TypeScript), OpenStreetMap tiles/attribution, and AI-assisted development. Review package licences and declare the exact tools/assets used by the team in the submission.

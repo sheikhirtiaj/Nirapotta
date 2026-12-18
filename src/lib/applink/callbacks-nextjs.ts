@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { config } from "./applink-config";
+import { isDashboardAuthenticated } from "../dashboard-auth";
 import {
   maskAddress,
   sendSms,
@@ -13,10 +14,14 @@ import {
   setSession,
 } from "./ussd-session";
 import {
+  findWorkerProfile,
   getOrCreateWorker,
   logEvent,
+  markTripCheckpoint,
+  createIncidentReport,
   settleCharge,
   startTransitSeal,
+  triggerPanicSOS,
   updateSubscriptionMirror,
   verifyArrivalPin,
 } from "../nirapotta-store";
@@ -37,8 +42,9 @@ const APPLINK_SOURCE_IPS = (process.env.APPLINK_SOURCE_IPS ?? "")
   .filter(Boolean);
 
 function isAllowedSource(req: NextRequest): boolean {
-  // Convenient for localhost demos, fail closed in production. Configure the
-  // official Applink source IP ranges before enabling public production hooks.
+  // In mock mode only an authenticated operator can exercise the built-in
+  // simulator. Live mode fails closed until AppLink supplies its source IPs.
+  if (process.env.APPLINK_MODE === "mock") return isDashboardAuthenticated(req);
   if (APPLINK_SOURCE_IPS.length === 0) return process.env.NODE_ENV !== "production";
   const forwarded = req.headers.get("x-forwarded-for") ?? "";
   const ip = forwarded.split(",")[0]?.trim();
@@ -92,7 +98,7 @@ export async function smsReceiveHandler(req: NextRequest) {
   if (!body || !isOurApp(body.applicationId)) return ack();
 
   const payload = body as unknown as SmsReceiveCallback;
-  if (!payload.requestId || typeof payload.message !== "string") return ack();
+  if (!payload.requestId || !payload.sourceAddress || typeof payload.message !== "string") return ack();
   if (isDuplicate(`mo:${payload.requestId}`)) return ack();
 
   console.info("[applink] sms-receive", {
@@ -106,7 +112,13 @@ export async function smsReceiveHandler(req: NextRequest) {
 
 async function handleSmsMo(payload: SmsReceiveCallback): Promise<void> {
   const { sourceAddress, message } = payload;
-  const text = message.trim();
+  const rawText = message.trim();
+  const configuredKeyword = (process.env.APPLINK_SMS_KEYWORD ?? "").trim();
+  const keyword = configuredKeyword || "NIRAPOTTA";
+  const text = rawText.toLowerCase().startsWith(keyword.toLowerCase())
+    ? rawText.slice(keyword.length).trim()
+    : rawText;
+  const registeredWorker = findWorkerProfile(sourceAddress);
 
   if (/^(stop|unsub|off)\b/i.test(text)) {
     try {
@@ -114,7 +126,65 @@ async function handleSmsMo(payload: SmsReceiveCallback): Promise<void> {
     } catch (err) {
       console.warn("[nirapotta] unregister call skipped", err);
     }
-    updateSubscriptionMirror(sourceAddress, false);
+    if (registeredWorker) updateSubscriptionMirror(sourceAddress, false);
+    return;
+  }
+
+  if (!registeredWorker) {
+    try {
+      await sendSms(sourceAddress, "Nirapotta: This number is not registered. Please contact your employer to enrol before using the safety service.");
+    } catch (err) {
+      console.warn("[nirapotta] unregistered-number reply skipped", err);
+    }
+    return;
+  }
+
+  if (/^(sos|panic|emergency)\b/i.test(text)) {
+    try {
+      await triggerPanicSOS(sourceAddress);
+      await sendSms(sourceAddress, "[Nirapotta] Your emergency request has been received. Stay in a safe place if possible.");
+    } catch (err) {
+      console.warn("[nirapotta] SMS SOS handling failed", err);
+    }
+    return;
+  }
+
+  const pickupMatch = text.match(/^PICKUP(?:\s+([A-Z0-9-]{2,20}))?$/i);
+  if (pickupMatch) {
+    const result = await markTripCheckpoint(sourceAddress, "PICKUP", pickupMatch[1]);
+    try { await sendSms(sourceAddress, `[Nirapotta] ${result.message}`); } catch (err) {
+      console.warn("[nirapotta] pickup reply SMS skipped", err);
+    }
+    return;
+  }
+
+  if (/^(check|midpoint|checkpoint)$/i.test(text)) {
+    const result = await markTripCheckpoint(sourceAddress, "MIDPOINT");
+    try { await sendSms(sourceAddress, `[Nirapotta] ${result.message}`); } catch (err) {
+      console.warn("[nirapotta] checkpoint reply SMS skipped", err);
+    }
+    return;
+  }
+
+  const reportMatch = text.match(/^REPORT\s+(LIGHT|HARASSMENT|TRANSPORT|ROAD|OTHER)\s*\|\s*([^|]{3,120})\s*\|\s*(.{8,500})$/i);
+  if (reportMatch) {
+    const typeMap = {
+      LIGHT: "POOR_LIGHTING",
+      HARASSMENT: "HARASSMENT",
+      TRANSPORT: "UNSAFE_TRANSPORT",
+      ROAD: "ROAD_OBSTRUCTION",
+      OTHER: "OTHER",
+    } as const;
+    createIncidentReport({
+      workerMsisdn: sourceAddress,
+      routeLabel: reportMatch[2],
+      type: typeMap[reportMatch[1].toUpperCase() as keyof typeof typeMap],
+      severity: "MEDIUM",
+      description: reportMatch[3],
+    });
+    try { await sendSms(sourceAddress, "[Nirapotta] Your route-safety report has been recorded. Thank you. Reports are aggregated before route-risk insights are shown."); } catch (err) {
+      console.warn("[nirapotta] incident confirmation SMS skipped", err);
+    }
     return;
   }
 
@@ -149,7 +219,7 @@ async function handleSmsMo(payload: SmsReceiveCallback): Promise<void> {
   try {
     await sendSms(
       sourceAddress,
-      "Nirapotta: Reply START to seal a 30m transit trip, or reply with your 4-digit PIN on arrival. Reply STOP to opt out."
+      "Nirapotta: START begins a 30m journey; PICKUP <vehicle code> confirms boarding; CHECK marks mid-route; Safe PIN closes journey; SOS requests help; REPORT LIGHT | route | details logs a route concern; STOP opts out."
     );
   } catch (err) {
     console.warn("[nirapotta] help SMS skipped", err);
@@ -183,12 +253,17 @@ export async function smsReportHandler(req: NextRequest) {
 
 /* ?? 3. USSD receive ??????????????????????????????????????????????????????? */
 
+const CAAS_AVAILABLE = Boolean(config.endpoints.caasOtpGeneration && config.endpoints.caasOtpVerify);
 const ROOT_MENU = sanitiseUssd(
-  "Nirapotta Safety\n1. Start Transit Seal (30m)\n2. Check-In (Safe/Duress PIN)\n3. Escort Pass (BDT 5)\n0. Exit"
+  `Nirapotta Safety\n1. Start Journey (30m)\n2. Arrival PIN\n3. ${CAAS_AVAILABLE ? "Escort Pass (BDT 5 · demo/optional)" : "Add-on unavailable"}\n4. Emergency SOS\n5. Pickup / Checkpoint\n0. Exit`
 );
 
 const ROUTE_MENU = sanitiseUssd(
   "Select Transit Route:\n1. Factory Gate -> Bus Stand\n2. Hospital -> Main Road\n3. Night Shift Corridor\n0. Back"
+);
+
+const CHECKPOINT_MENU = sanitiseUssd(
+  "Journey checkpoint:\n1. Confirm pickup\n2. Mid-route check-in\n0. Back"
 );
 
 export async function ussdHandler(req: NextRequest) {
@@ -198,7 +273,7 @@ export async function ussdHandler(req: NextRequest) {
   if (!body || !isOurApp(body.applicationId)) return ack();
 
   const payload = body as unknown as UssdReceiveCallback;
-  if (!payload.sessionId || !payload.sourceAddress) return ack();
+  if (!payload.requestId || !payload.sessionId || !payload.sourceAddress) return ack();
   if (isDuplicate(`ussd:${payload.requestId}`)) return ack();
 
   console.info("[applink] ussd-receive", {
@@ -213,6 +288,17 @@ export async function ussdHandler(req: NextRequest) {
 
 async function handleUssdInput(payload: UssdReceiveCallback): Promise<void> {
   const { sessionId, sourceAddress, message, ussdOperation } = payload;
+
+  if (!findWorkerProfile(sourceAddress)) {
+    endSession(sessionId);
+    await sendUssd({
+      sessionId,
+      destinationAddress: sourceAddress,
+      operation: "mt-fin",
+      message: "This number is not registered. Please contact your employer to enrol with Nirapotta.",
+    });
+    return;
+  }
 
   if (ussdOperation === "mo-init") {
     setSession(sessionId, { node: "root", sourceAddress });
@@ -273,6 +359,11 @@ async function handleUssdInput(payload: UssdReceiveCallback): Promise<void> {
     }
 
     if (input === "3") {
+      if (!CAAS_AVAILABLE) {
+        endSession(sessionId);
+        await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-fin", message: "This optional add-on is not enabled on this AppLink application." });
+        return;
+      }
       const worker = getOrCreateWorker(sourceAddress);
       endSession(sessionId);
       await sendUssd({
@@ -282,6 +373,33 @@ async function handleUssdInput(payload: UssdReceiveCallback): Promise<void> {
         message: worker.escortPassActive
           ? "Escort Pass ACTIVE (24h priority). Dial back and press 1 before leaving shift."
           : "Escort Pass: BDT 5 for 24h priority guard alert. Activate via HR portal or reply PASS.",
+      });
+      return;
+    }
+
+    if (input === "4") {
+      endSession(sessionId);
+      try {
+        await triggerPanicSOS(sourceAddress);
+      } catch (err) {
+        console.warn("[nirapotta] USSD SOS alert request failed", err);
+      }
+      await sendUssd({
+        sessionId,
+        destinationAddress: sourceAddress,
+        operation: "mt-fin",
+        message: "Emergency request received. Trusted contacts are being alerted.",
+      });
+      return;
+    }
+
+    if (input === "5") {
+      setSession(sessionId, { ...session, node: "checkpoint" });
+      await sendUssd({
+        sessionId,
+        destinationAddress: sourceAddress,
+        operation: "mt-cont",
+        message: CHECKPOINT_MENU,
       });
       return;
     }
@@ -367,6 +485,50 @@ async function handleUssdInput(payload: UssdReceiveCallback): Promise<void> {
       operation: "mt-cont",
       message: sanitiseUssd(result.message),
     });
+    return;
+  }
+
+  if (session.node === "checkpoint") {
+    if (input === "0") {
+      setSession(sessionId, { ...session, node: "root" });
+      await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-cont", message: ROOT_MENU });
+      return;
+    }
+    if (input === "1") {
+      const worker = getOrCreateWorker(sourceAddress);
+      if (worker.vehicleCode) {
+        setSession(sessionId, { ...session, node: "pickup_code" });
+        await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-cont", message: "Enter assigned vehicle code:" });
+        return;
+      }
+      const result = await markTripCheckpoint(sourceAddress, "PICKUP");
+      await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: result.ok ? "mt-cont" : "mt-fin", message: sanitiseUssd(result.message + (result.ok ? "\n2. Mid-route check-in\n0. Back" : "")) });
+      if (!result.ok) endSession(sessionId);
+      return;
+    }
+    if (input === "2") {
+      const result = await markTripCheckpoint(sourceAddress, "MIDPOINT");
+      endSession(sessionId);
+      await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-fin", message: sanitiseUssd(result.message) });
+      return;
+    }
+    await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-cont", message: sanitiseUssd("Invalid option.\n" + CHECKPOINT_MENU) });
+    return;
+  }
+
+  if (session.node === "pickup_code") {
+    if (input === "0") {
+      setSession(sessionId, { ...session, node: "checkpoint" });
+      await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-cont", message: CHECKPOINT_MENU });
+      return;
+    }
+    const result = await markTripCheckpoint(sourceAddress, "PICKUP", input);
+    if (!result.ok) {
+      await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-cont", message: sanitiseUssd(result.message + "\nEnter code again or 0 to exit.") });
+      return;
+    }
+    setSession(sessionId, { ...session, node: "checkpoint" });
+    await sendUssd({ sessionId, destinationAddress: sourceAddress, operation: "mt-cont", message: sanitiseUssd(result.message + "\n2. Mid-route check-in\n0. Back") });
   }
 }
 
@@ -398,6 +560,7 @@ export async function chargingNotificationHandler(req: NextRequest) {
   const body = await readJson(req);
   if (!body) return ack();
 
+  if (!isOurApp(body.applicationId)) return ack();
   const payload = body as unknown as ChargingNotificationCallback;
   const key = payload.externalTrxId ?? payload.internalTrxId;
   if (!key) return ack();

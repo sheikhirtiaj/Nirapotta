@@ -1,72 +1,124 @@
-# Nirapotta — AppQuest 2.0 Mentor Session Guide
+# Nirapotta — AppQuest 2.0 Project & Demo Guide
 
-**Session format:** 10-minute team presentation + 5-minute mentor feedback. At least two team members should attend; join five minutes early and have the repository and working build open.
+## Product definition
 
-## Correct theme and category
+Nirapotta is a **Shift-to-Home Safety Network** for women working late shifts in Bangladesh. It connects workers, trusted guardians, factory supervisors and employers across the complete journey from shift-end to safe arrival.
 
-- **Theme 2:** Human Potential, Health & Society
-- **Category 06:** Accessibility, Assistive Tech & Inclusion
+Feature-phone users can access the core service through USSD and SMS without mobile data. Smartphone users may optionally share GPS after granting browser permission. GPS is an enhancement, never a condition for using Nirapotta.
 
-## 10-minute presentation outline
+**AppQuest classification:** Theme 2 — Human Potential, Health & Society; Category 06 — Accessibility, Assistive Tech & Inclusion.
 
-### 0:00–1:15 — The problem
+## The four product pillars
 
-Women working night shifts in RMG factories, hospitals and other workplaces may travel home late at night. Many use basic phones or have limited mobile data. GPS-based safety apps can be unavailable, battery-intensive or unsuitable for these users. Nirapotta focuses on a low-data, feature-phone-friendly check-in flow.
+### A. Worker safety
 
-### 1:15–2:15 — The solution
+1. Shift-end SMS prompt based on the worker's saved shift window; enabled only after the employer records worker consent.
+2. Worker starts the safety journey by replying `START` or using USSD.
+3. Pickup confirmation; if an assigned vehicle code is configured, the code must match.
+4. Mid-route checkpoint through SMS `CHECK` or USSD option 5.
+5. Safe arrival through a private PIN.
+6. Silent Duress PIN: same calm worker-facing response as Safe PIN, but a covert alert is opened.
+7. Emergency SOS and Dead-Man's Switch.
+8. Optional consent-based smartphone GPS; stop sharing revokes the location.
 
-Nirapotta creates a timed Transit Seal. The worker starts a journey window using USSD or SMS. A guardian is notified. On arrival, the worker enters a four-digit PIN. A Safe PIN closes the trip normally. A Silent Duress PIN shows the same calm confirmation while silently requesting alerts to the guardian and supervisor. If the worker does not check in before the timer expires, the Dead-Man's Switch escalates the event.
+### B. Employer safety operations
 
-### 2:15–3:00 — Theme, category and zero-GPS design
+- Worker registration, workplace/unit, shift window, guardian and supervisor contacts.
+- Optional assigned vehicle code and worker consent for shift-end prompts.
+- Active journey and checkpoint monitoring.
+- Supervisor escalation desk with OPEN → ACKNOWLEDGED → RESOLVED states.
+- The supervisor acknowledges an alert, contacts or assists the worker, then records the action and resolves the case. Acknowledgement alone does not resolve an incident.
+- Event history and optional live GPS map.
 
-We selected Theme 2, Human Potential, Health & Society, and Category 06, Accessibility, Assistive Tech & Inclusion. The product does not require GPS or mobile data for the core check-in concept. It uses a mobile network's USSD and SMS capabilities.
+### C. Community route intelligence
 
-### 3:00–7:30 — Live demonstration
+- Worker reports for poor lighting, harassment, unsafe transport, road obstruction and other route concerns.
+- Aggregation by route and Bangladesh time band (Evening, Night, Early Morning, Daytime).
+- Cells with fewer than three reports are suppressed to reduce the risk of identifying individual reporters.
+- Shared dashboard does not return the free-text report description or reporter identity.
+- Route intelligence is not emergency dispatch and no report does not mean a route is safe.
 
-Recommended order:
+### D. Banglalink / Applink integration
 
-1. Ping Applink API.
-2. Dial `*213*99#` to demonstrate the inbound USSD callback and outbound USSD menu request.
-3. Start a Transit Seal and show the guardian SMS request in the API trace.
-4. Enter Fatema's Duress PIN `9999`. Point out that the worker-facing message remains calm while the employer event timeline shows a critical alert.
-5. Trigger the Dead-Man's Switch and show the overdue escalation.
-6. Enter OTP `123456` and buy the 5 BDT Escort Pass. Show the CaaS two-step flow and ledger.
-7. Briefly show the Subscription API toggle.
+- **USSD:** journey start, arrival PIN and pickup/checkpoint menu.
+- **SMS:** shift prompts, journey commands, pickup, checkpoint, SOS and route reports.
+- **OTP + Subscription:** separate OTP request and verification for worker and employer subscriptions.
+- **CaaS:** optional BDT 5 / 24-hour Escort Pass. OTP generation and OTP verification are separate; the pass activates only after settlement is confirmed by the charging notification in live mode.
 
-**Be transparent:** this meeting build uses a local mock server. It proves the application flow and request/response handling, but it does not send real SMS/USSD messages or deduct real money.
+## Supervisor escalation — plain-language explanation
 
-### 7:30–8:45 — Business model
+A supervisor escalation is a tracked responsibility, not just an SMS alert. For example, if a worker misses a check-in, the case appears as OPEN. The supervisor presses **Acknowledge alert**, contacts the worker or arranges assistance, records the action taken, and presses **Resolve case** once safety is confirmed. The case and action note remain in the event history.
 
-- **B2B:** Employer duty-of-care plan proposed at BDT 1 per worker per day (approximately BDT 30 per month), subject to employer agreement and final pricing validation.
-- **B2C:** Optional 24-hour Late-Night Escort Pass proposed at BDT 5, using Applink CaaS.
-- **Distribution:** Start with RMG factories and hospitals through HR/admin partnerships, worker orientation and shift supervisors.
+Nirapotta does not itself dispatch police, an ambulance or a physical escort. That depends on the factory's response protocol and external emergency services.
 
-### 8:45–10:00 — Current status and blockers
+## Business model
 
-Built: Next.js dashboard, worker feature-phone simulator, in-memory safety ledger, transit start/check-in, Safe/Duress handling, overdue escalation, callback routes, server-side Applink client, local mock server and request trace.
+- Employer Duty-of-Care Plan: proposed BDT 1 per covered worker per day.
+- Optional Escort Pass: proposed BDT 5 for 24 hours, subject to Applink CaaS provisioning and settlement.
+- Essential SOS and emergency access should remain free to workers.
+- The prototype activates an Applink Subscription on the employer billing number. Per-worker invoicing and final commercial terms need agreement with Banglalink; a production invoicing engine is not included.
 
-Not yet production-ready: persistent storage, employer authentication, hardened PIN storage, rate limiting, durable webhook processing, HTTPS deployment and live Applink credentials.
+## Local run instructions
 
-Current external blocker: the SP account is awaiting manual Applink activation. The application portal's draft/approval actions have been failing while that activation is pending. USSD keyword assignment also needs confirmation.
+1. Extract the ZIP and open PowerShell in the project folder.
+2. Run `npm ci`.
+3. Create `.env.local` from `.env.example`: `Copy-Item .env.example .env.local`.
+4. Terminal 1: `npm run mock:applink`.
+5. Terminal 2: `npm run dev`.
+6. Open `http://localhost:3000`.
+7. Local demo dashboard password: `nirapotta-demo-2026` unless changed in `.env.local`.
 
-## Questions to ask the mentors
+The encrypted demo state is stored in `.data/nirapotta-state.enc`. Keep `NIRAPOTTA_DATA_ENCRYPTION_KEY` safe; losing it makes the local data unreadable. The local file store is single-host demo persistence only, not a production database.
 
-1. Can you help confirm the SP account activation status and the exact next step to unblock application approval?
-2. What is the correct process to obtain an available USSD keyword/shortcode if the requested short codes appear occupied?
-3. Which production callback URLs and source IP ranges should we configure, and is there a recommended webhook security mechanism?
-4. For CaaS, should the Escort Pass be activated only after the charging notification callback, and what exact settlement fields should we reconcile?
-5. Is the proposed daily BDT 1 employer subscription and BDT 5 one-day pass commercially and technically suitable for this use case?
-6. What minimum security, consent and data-retention requirements should we satisfy before a pilot with real workers?
+## Recommended 10-minute demo order
 
-## Honest status statement to use
+1. **Problem and positioning (45 sec):** Nirapotta covers the full shift-to-home journey, not just SOS.
+2. **Applink health and worker selection (45 sec):** ping the mock API and show a worker profile, shift window and assigned vehicle code.
+3. **Feature-phone journey (1.5 min):** dial `*213*99#`, start a journey, confirm pickup with `BL-204`, and confirm a mid-route checkpoint.
+4. **Safe / Duress distinction (1 min):** show Safe PIN and then Duress PIN in separate journeys; both show a calm response to the worker, but Duress creates a supervisor case.
+5. **Supervisor escalation (1.5 min):** trigger Dead-Man's Switch, acknowledge the case, record an action note and resolve it.
+6. **Community route intelligence (1 min):** submit three reports for one route/time band; show that cells with fewer than three reports are suppressed.
+7. **Employer subscription (1 min):** request OTP, enter mock OTP `123456`, activate the Duty-of-Care plan.
+8. **CaaS (45 sec):** request Escort Pass OTP, enter `123456`, confirm the local mock charge; no real money is deducted.
+9. **Optional GPS (45 sec):** grant browser permission, show the map and stop sharing.
+10. **Commercial/production honesty (45 sec):** explain employer-funded model and remaining live Applink/managed database requirements.
 
-"The end-to-end product flow is implemented and is currently demonstrated against a local Applink-compatible mock server. Our SP account is still awaiting manual activation, so we have not claimed live production API access. We need your guidance on account approval, USSD keyword assignment and the production callback requirements."
+## Demo PINs — seeded test data only
 
-## Final submission checklist
+| Worker | Safe PIN | Silent Duress PIN | Vehicle code |
+|---|---:|---:|---|
+| Fatema Akter | `1234` | `9999` | `BL-204` |
+| Nusrat Jahan | `2580` | `0000` | `HN-118` |
+| Sadia Islam | `4321` | `8888` | `BL-317` |
 
-- Eight core pages in the English proposal PDF.
-- Public GitHub repository accessible to the jury.
-- English demo video, maximum two minutes, showing the Applink integration working.
-- Portal submission completed before 30 November 2026, 11:59 PM BST.
-- Declare earlier code/assets and disclose AI/open-source usage.
-- Keep a deployed URL available if possible; it is optional but encouraged.
+Never use these demo PINs or vehicle codes for real workers.
+
+## Important honesty / integration status
+
+The supplied `.env.example` uses local mock service URLs at `127.0.0.1`. The mock proves local request/response flow only; it does not deliver carrier SMS, establish a real carrier USSD session or deduct airtime. Live service requires an activated Applink SP account, approved application, exact provisioned endpoints and production credentials.
+
+For SMS commands, set `APPLINK_SMS_KEYWORD` to the exact provisioned inbound keyword. Ask Applink to confirm the USSD keyword, callback formats, official source IP ranges/signature requirements and CaaS settlement fields.
+
+## Remaining production requirements
+
+- Replace the local encrypted file store with a managed encrypted database and migrations.
+- Add individual employer/worker identities, role-based access and secure authentication.
+- Add durable distributed scheduling/queues for shift prompts and Dead-Man's Switch.
+- Add production PIN attempt lockouts, worker enrolment/identity verification and account recovery.
+- Protect precise GPS and trusted contacts with strict access control, consent, retention and deletion controls.
+- Configure HTTPS callback URLs and official Applink source allowlisting/authentication.
+- Test live SMS, USSD, OTP, Subscription and CaaS end-to-end before any real worker pilot.
+- Define a staffed factory escalation protocol and emergency response contacts.
+
+## Questions for mentors
+
+1. What is the current status of the SP account and application approval?
+2. Which USSD shortcode and keyword will be provisioned for the live service?
+3. What exact production endpoint URLs and credentials will be issued after approval?
+4. Which official source IPs/signature method must secure callbacks?
+5. What callback fields determine final CaaS settlement and Escort Pass activation?
+6. What security and privacy requirements must be completed before a controlled pilot?
+
+## Submission reminders
+
+The AppQuest Delegate Booklet requests an eight-core-page English proposal, a public GitHub repository, a demo video up to two minutes in English showing Applink integration, and portal submission by 30 November 2026, 11:59 PM BST. Declare pre-existing code/assets and disclose AI/open-source usage.

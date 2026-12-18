@@ -1,7 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { isDashboardAuthenticated } from "@/lib/dashboard-auth";
 
 
-export async function GET() {
+export async function GET(request: NextRequest) {
+  if (!isDashboardAuthenticated(request)) {
+    return NextResponse.json({ ok: false, message: "Dashboard login required.", calls: [] }, { status: 401 });
+  }
   if (process.env.APPLINK_MODE !== "mock") {
     return NextResponse.json({ ok: false, mode: "LIVE_OR_UNCONFIGURED", calls: [] });
   }

@@ -1,0 +1,61 @@
+services:
+  app:
+    build: .
+    image: nirapotta:latest
+    container_name: nirapotta-app
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      NIRAPOTTA_DATA_FILE: /app/data/nirapotta-state.enc
+    expose:
+      - "3000"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - nirapotta-data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  safety-cron:
+    image: nirapotta:latest
+    container_name: nirapotta-safety-cron
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file: .env.production
+    environment:
+      NIRAPOTTA_CRON_URL: http://app:3000/api/cron/safety-sweep
+      NIRAPOTTA_CRON_INTERVAL_MS: 60000
+    command: ["node", "scripts/safety-cron.mjs"]
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: nirapotta-caddy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file: .env.production
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  nirapotta-data:
+    name: nirapotta-data
+  caddy-data:
+    name: nirapotta-caddy-data
+  caddy-config:
+    name: nirapotta-caddy-config
